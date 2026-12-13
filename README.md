@@ -11,6 +11,10 @@ L'ancienne version Python reste disponible sur la branche [`python-old`](https:/
 
 ## Ce que ça fait
 
+- **Enregistrement** : « Enregistrer » ouvre le micro (choix du micro, niveau en direct). Phrase ratée ? Mets en
+  pause, clique juste avant sur la forme d'onde et reprends : la suite est remplacée, avec un fondu au raccord.
+  « Terminer » range un WAV 24 bits dans ton dossier Musique (ou un autre) et prépare les coupes.
+  Raccourcis : R (enregistrer, pause, reprendre), Espace (écouter).
 - **Silences** : détectés sur l'énergie du son, avec un seuil automatique réglable.
 - **Hésitations** : « euh », « heu », « hum », « mmh »… et bruits de bouche, repérés mot à mot par CrisperWhisper,
   transcrit directement en Rust ([candle](https://github.com/huggingface/candle)), avec l'avancement affiché.

@@ -72,6 +72,9 @@ pub fn top_bar(app: &mut App, ctx: &egui::Context) {
                 if theme::button(ui, Vec2::new(w, 34.0), Btn::Primary, label, "", true, font(13.5)).clicked() {
                     app.pick_files();
                 }
+                if rec_button(ui, Vec2::new(0.0, 34.0), 13.5).clicked() {
+                    app.open_recorder();
+                }
                 // champ « chemin »
                 let pw = (ui.available_width() - 330.0).clamp(160.0, 560.0);
                 let (pr, _) = ui.allocate_exact_size(Vec2::new(pw, 34.0), Sense::hover());
@@ -213,7 +216,12 @@ pub fn files_panel(app: &mut App, ctx: &egui::Context) {
             if let Some(id) = remove {
                 app.remove(id);
             } else if let Some(id) = select {
-                app.select(id);
+                if app.in_take() {
+                    app.toast("Termine d'abord l'enregistrement en cours.", true);
+                } else {
+                    app.close_recorder();
+                    app.select(id);
+                }
             }
         });
 }
@@ -310,6 +318,10 @@ fn file_row(app: &App, ui: &mut Ui, row: &FileRow, width: f32, wide: bool, selec
 pub fn center(app: &mut App, ctx: &egui::Context) {
     egui::CentralPanel::default().frame(Frame::new().fill(theme::BG)).show(ctx, |ui| {
         let full = ui.max_rect();
+        if app.rec.is_some() {
+            super::recscreen::show(app, ui, full);
+            return;
+        }
         if app.view.is_none() {
             empty_state(app, ui, full);
             return;
@@ -331,6 +343,16 @@ pub fn center(app: &mut App, ctx: &egui::Context) {
             hints(ui, hr);
         }
     });
+}
+
+/// « Enregistrer », avec un point rouge. Largeur nulle : celle du texte.
+fn rec_button(ui: &mut Ui, size: Vec2, f: f32) -> egui::Response {
+    let w = if size.x > 0.0 { size.x } else { theme::text_width(ui, "Enregistrer", font(f)) + 46.0 };
+    let resp = theme::button(ui, Vec2::new(w, size.y), Btn::Normal, "", "", true, font(f));
+    let (p, r) = (ui.painter(), resp.rect);
+    p.circle_filled(Pos2::new(r.left() + 19.0, r.center().y), 5.5, theme::DANGER);
+    p.text(Pos2::new(r.left() + 32.0, r.center().y), Align2::LEFT_CENTER, "Enregistrer", font(f), TEXT);
+    resp.on_hover_text("Enregistrer avec le micro")
 }
 
 fn empty_state(app: &mut App, ui: &mut Ui, full: Rect) {
@@ -365,17 +387,25 @@ fn empty_state(app: &mut App, ui: &mut Ui, full: Rect) {
     p.text(
         Pos2::new(box_r.center().x, icon.bottom() + 70.0),
         Align2::CENTER_CENTER,
-        "Glisse tes rushes ici, ou choisis-les. Tout est traité sur ta machine.",
+        "Glisse tes rushes ici, ou enregistre ta voix. Tout est traité sur ta machine.",
         font(13.5),
         MUTED,
     );
     let label = "+  Ajouter des rushes";
     let bw = theme::text_width(ui, label, bfont(15.0)) + 44.0;
-    let br = Rect::from_center_size(Pos2::new(box_r.center().x, icon.bottom() + 124.0), Vec2::new(bw, 44.0));
-    let mut clicked = false;
+    let rw = theme::text_width(ui, "Enregistrer", bfont(15.0)) + 58.0;
+    let br = Rect::from_center_size(Pos2::new(box_r.center().x, icon.bottom() + 124.0), Vec2::new(bw + 12.0 + rw, 44.0));
+    let (mut clicked, mut record) = (false, false);
     in_rect(ui, br, |ui| {
-        clicked = theme::button(ui, Vec2::new(bw, 44.0), Btn::Primary, label, "", true, font(15.0)).clicked();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            clicked = theme::button(ui, Vec2::new(bw, 44.0), Btn::Primary, label, "", true, font(15.0)).clicked();
+            record = rec_button(ui, Vec2::new(rw, 44.0), 15.0).clicked();
+        });
     });
+    if record {
+        app.open_recorder();
+    }
     if clicked {
         app.pick_files();
     }

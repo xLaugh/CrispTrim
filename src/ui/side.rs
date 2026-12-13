@@ -882,6 +882,7 @@ fn update_modal(app: &mut App, ctx: &egui::Context) {
     });
     // téléchargement terminé : l'installateur ou la nouvelle version prend le relais
     if app.update_dl.as_ref().is_some_and(|d| d.lock().unwrap().3) {
+        app.finish_take(); // une prise en cours est gardée
         std::process::exit(0);
     }
     if install {

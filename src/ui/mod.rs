@@ -3,6 +3,7 @@
 mod jobs;
 mod panels;
 mod player;
+mod recscreen;
 mod side;
 pub mod theme;
 mod timeline;
@@ -70,6 +71,9 @@ pub struct App {
     pub tl_sel: Option<(f64, f64)>,
     /// Format choisi pour « Audio monté ».
     pub audio_fmt: crate::engine::export::AudioFormat,
+    /// Écran d'enregistrement, s'il est ouvert.
+    rec: Option<recscreen::RecScreen>,
+    rec_prefs: recscreen::RecPrefs,
     config: Arc<Mutex<Config>>,
     queue: Queue,
     jobs: Vec<JobRef>,
@@ -106,6 +110,9 @@ pub struct App {
     modal: Modal,
     skip_version: Option<String>,
     screenshot: Option<PathBuf>,
+    /// Touches et clics à rejouer (voir `raw_input_hook`).
+    script: Vec<(f64, String)>,
+    opened: Instant,
     frames: u32,
     shot_requested: bool,
     word_now: Option<usize>,
@@ -116,7 +123,7 @@ fn ui_state_file() -> PathBuf {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext, screenshot: Option<PathBuf>, open: Vec<PathBuf>) -> App {
+    fn new(cc: &eframe::CreationContext, screenshot: Option<PathBuf>, open: Vec<PathBuf>, record: bool) -> App {
         theme::install_fonts(&cc.egui_ctx);
         theme::style(&cc.egui_ctx);
         let player = Player::new();
@@ -134,6 +141,8 @@ impl App {
         let mut app = App {
             repaint: cc.egui_ctx.clone(),
             tl_sel: None,
+            rec: None,
+            rec_prefs: serde_json::from_value(saved["recording"].clone()).unwrap_or_default(),
             audio_fmt: saved["audio_format"].as_str().and_then(crate::engine::export::AudioFormat::from_ext).unwrap_or(crate::engine::export::AudioFormat::Wav),
             config,
             queue,
@@ -169,6 +178,12 @@ impl App {
             modal: Modal::None,
             skip_version: saved["skip_version"].as_str().map(String::from),
             screenshot,
+            script: std::env::var("CRISPTRIM_INPUT")
+                .unwrap_or_default()
+                .split_whitespace()
+                .filter_map(|s| s.split_once(':').and_then(|(t, w)| Some((t.parse().ok()?, w.to_string()))))
+                .collect(),
+            opened: Instant::now(),
             frames: 0,
             shot_requested: false,
             word_now: None,
@@ -177,6 +192,9 @@ impl App {
             app.toast(&e, true);
         }
         app.add_paths(open);
+        if record {
+            app.open_recorder();
+        }
         app
     }
 
@@ -186,6 +204,7 @@ impl App {
             "skip_version": self.skip_version,
             "settings": self.edit,
             "audio_format": self.audio_fmt.ext(),
+            "recording": self.rec_prefs,
         });
         let _ = std::fs::create_dir_all(crate::data_dir());
         let _ = std::fs::write(ui_state_file(), v.to_string());
@@ -575,7 +594,7 @@ impl App {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.modal = Modal::None;
         }
-        if self.modal != Modal::None || self.view.is_none() {
+        if self.modal != Modal::None || self.view.is_none() || self.rec.is_some() {
             return;
         }
         let (space, p, right, left) = ctx.input(|i| {
@@ -612,6 +631,40 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Essais, avec --screenshot : CRISPTRIM_INPUT="1.5:R 8:R 9:500,400" rejoue touches et clics
+    /// (secondes depuis l'ouverture).
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.screenshot.is_none() {
+            return;
+        }
+        let now = self.opened.elapsed().as_secs_f64();
+        while let Some((t, what)) = self.script.first().cloned() {
+            if t > now {
+                break;
+            }
+            self.script.remove(0);
+            if let Some((x, y)) = what.trim_end().split_once(',').and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))) {
+                let pos = egui::Pos2::new(x, y);
+                raw.events.push(egui::Event::PointerMoved(pos));
+                // appui, puis relâchement à l'image suivante
+                let pressed = !what.ends_with(' ');
+                raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+                if pressed {
+                    self.script.insert(0, (now + 0.05, format!("{x},{y} ")));
+                }
+                break;
+            } else if let Some(key) = egui::Key::from_name(&what) {
+                raw.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+            } else {
+                raw.events.push(egui::Event::Text(what));
+            }
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.finish_take(); // fenêtre fermée pendant une prise : elle est gardée
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.frames += 1;
         if self.frames == 90 && self.screenshot.is_none() {
@@ -643,7 +696,11 @@ impl eframe::App for App {
         self.refresh();
         self.drops(ctx);
         self.keyboard(ctx);
-        self.sync_player(ctx);
+        if self.rec.is_some() {
+            self.rec_tick(ctx);
+        } else {
+            self.sync_player(ctx);
+        }
         // Les fichiers en cours d'analyse font tourner les animations.
         if self.jobs.iter().any(|j| j.lock().unwrap().stage.busy()) {
             ctx.request_repaint_after(Duration::from_millis(50));
@@ -685,7 +742,7 @@ impl eframe::App for App {
     }
 }
 
-pub fn run(screenshot: Option<PathBuf>, open: Vec<PathBuf>) -> Result<(), String> {
+pub fn run(screenshot: Option<PathBuf>, open: Vec<PathBuf>, record: bool) -> Result<(), String> {
     crate::engine::updates::cleanup_after_update();
     // Logo CrispTrim (installer/crisptrim.png du dépôt) : fenêtre et barre des tâches.
     let icon = {
@@ -707,7 +764,7 @@ pub fn run(screenshot: Option<PathBuf>, open: Vec<PathBuf>) -> Result<(), String
             .with_app_id("crisptrim"),
         ..Default::default()
     };
-    eframe::run_native("CrispTrim", options, Box::new(move |cc| Ok(Box::new(App::new(cc, screenshot, open)))))
+    eframe::run_native("CrispTrim", options, Box::new(move |cc| Ok(Box::new(App::new(cc, screenshot, open, record)))))
         .map_err(|e| e.to_string())
 }
 

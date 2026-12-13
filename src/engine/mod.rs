@@ -6,6 +6,7 @@ pub mod export;
 pub mod fillers;
 pub mod gpu_worker;
 pub mod intervals;
+pub mod record;
 pub mod retakes;
 pub mod media;
 pub mod silence;

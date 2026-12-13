@@ -68,11 +68,14 @@ fn main() {
     }
     let mut screenshot: Option<PathBuf> = None;
     let mut open: Vec<PathBuf> = Vec::new();
+    let mut record = false;
     let mut rest = Vec::new();
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--screenshot" => screenshot = it.next().map(PathBuf::from),
+            // ouvre directement l'écran d'enregistrement
+            "--record" => record = true,
             "--open" => open.extend(it.next().map(PathBuf::from)),
             // essai : lance la lecture dès que le son est prêt
             "--play" => std::env::set_var("CRISPTRIM_AUTOPLAY", "1"),
@@ -83,7 +86,7 @@ fn main() {
         attach_console();
         std::process::exit(cli::main(rest));
     }
-    if let Err(e) = ui::run(screenshot, open) {
+    if let Err(e) = ui::run(screenshot, open, record) {
         eprintln!("CrispTrim : {e}");
         std::process::exit(1);
     }

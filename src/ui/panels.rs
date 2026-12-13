@@ -473,6 +473,36 @@ fn timecode(ui: &mut Ui, label: &str, value: &str, color: Color32) {
     p.text(Pos2::new(r.left() + 10.0, r.top() + 26.0), Align2::LEFT_CENTER, value, bfont(13.5), color);
 }
 
+/// « Refaire un passage » : choisit ensuite le passage sur la timeline.
+fn redo_button(app: &mut App, ui: &mut Ui) {
+    let ready = app.view.as_ref().is_some_and(|v| v.playback.is_some());
+    let label = "Refaire un passage";
+    let full = theme::text_width(ui, label, font(12.5)) + 40.0;
+    // place du zoom à droite
+    let wide = ui.available_width() > full + 120.0;
+    let size = Vec2::new(if wide { full } else { 34.0 }, 34.0);
+    let resp = theme::button(ui, size, Btn::Normal, "", "", ready, font(12.5));
+    let (p, r) = (ui.painter(), resp.rect);
+    let a = if ready { 1.0 } else { 0.4 };
+    if app.redo_mode {
+        p.rect(r, CornerRadius::same(9), rgba(255, 93, 108, 0.16), stroke(1.0, theme::DANGER), StrokeKind::Inside);
+    }
+    let x = if wide { r.left() + 16.0 } else { r.center().x };
+    p.circle_filled(Pos2::new(x, r.center().y), 5.0, theme::DANGER.gamma_multiply(a));
+    if wide {
+        p.text(Pos2::new(r.left() + 28.0, r.center().y), Align2::LEFT_CENTER, label, font(12.5), TEXT.gamma_multiply(a));
+    }
+    if resp.on_hover_text("Refaire un passage : redis une phrase au micro, elle remplace l'ancienne").clicked() {
+        app.redo_mode = !app.redo_mode;
+    }
+}
+
+/// Phrase choisie d'un clic : le morceau gardé (entre deux coupes) sous la souris, sinon le plus proche.
+fn passage_at(app: &App, t: f64) -> Option<(f64, f64)> {
+    let gap = |k: &(f64, f64)| (k.0 - t).max(t - k.1).max(0.0);
+    app.final_keep().into_iter().min_by(|x, y| gap(x).partial_cmp(&gap(y)).unwrap_or(std::cmp::Ordering::Equal))
+}
+
 fn transport(app: &mut App, ui: &mut Ui) {
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -491,9 +521,22 @@ fn transport(app: &mut App, ui: &mut Ui) {
         timecode(ui, "O R I G I N A L", &fmt(t, true), TEXT);
         timecode(ui, "M O N T É", &fmt(app.edited_time(t), true), ACCENT2);
         ui.add_space(8.0);
+        // petite fenêtre : ni libellé, ni boutons de zoom (Ctrl + molette suffit)
+        let narrow = ui.max_rect().width() < 560.0;
+        let label = if narrow { "" } else { "Aperçu monté" };
         let mut pv = app.preview;
-        if theme::switch(ui, &mut pv, "Aperçu monté", MUTED, font(12.5), theme::text_width(ui, "Aperçu monté", font(12.5)) + 52.0) {
-            app.preview = pv;
+        let w = theme::text_width(ui, label, font(12.5)) + if narrow { 34.0 } else { 52.0 };
+        ui.scope(|ui| {
+            if theme::switch(ui, &mut pv, label, MUTED, font(12.5), w) {
+                app.preview = pv;
+            }
+        })
+        .response
+        .on_hover_text("Aperçu monté : la lecture saute les coupes (P)");
+        ui.add_space(4.0);
+        redo_button(app, ui);
+        if narrow {
+            return;
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -577,8 +620,10 @@ fn timeline_area(app: &mut App, ui: &mut Ui, r: Rect) {
         let shift = ui.input(|i| i.modifiers.shift);
         let pointer_t = resp.interact_pointer_pos().map(|pos| app.tl.x_to_t(x(pos)).clamp(0.0, d));
         // Maj + glisser : sélectionne une zone et la coupe au relâchement
-        if resp.drag_started() && shift {
-            if let Some(t) = pointer_t {
+        if resp.drag_started() && (shift || app.redo_mode) {
+            // egui ne signale le glisser qu'après quelques pixels : on part de l'endroit du clic
+            let origin = ui.input(|i| i.pointer.press_origin()).map(|pos| app.tl.x_to_t(x(pos)).clamp(0.0, d));
+            if let Some(t) = origin.or(pointer_t) {
                 app.tl_sel = Some((t, t));
             }
         }
@@ -588,7 +633,19 @@ fn timeline_area(app: &mut App, ui: &mut Ui, r: Rect) {
             }
             if resp.drag_stopped() || !resp.dragged() && !resp.drag_started() {
                 if let Some((a, b)) = app.tl_sel.take() {
-                    app.add_manual_cut(a, b);
+                    if app.redo_mode {
+                        let db = app.view.as_ref().unwrap().db.clone();
+                        let (s, e) = (a.min(b), a.max(b));
+                        app.open_redo(crate::engine::patch::snap(&db, s), crate::engine::patch::snap(&db, e));
+                    } else {
+                        app.add_manual_cut(a, b);
+                    }
+                }
+            }
+        } else if app.redo_mode {
+            if resp.clicked() {
+                if let Some((a, b)) = pointer_t.and_then(|t| passage_at(app, t)) {
+                    app.open_redo(a, b);
                 }
             }
         } else if resp.drag_started() || resp.clicked() || resp.dragged() {
@@ -621,7 +678,7 @@ fn timeline_area(app: &mut App, ui: &mut Ui, r: Rect) {
             }
         }
         let shift_hover = ui.input(|i| i.modifiers.shift);
-        resp.on_hover_cursor(if shift_hover || app.tl_sel.is_some() { CursorIcon::Crosshair } else { CursorIcon::PointingHand });
+        resp.on_hover_cursor(if shift_hover || app.redo_mode || app.tl_sel.is_some() { CursorIcon::Crosshair } else { CursorIcon::PointingHand });
     }
     let p = ui.painter().with_clip_rect(r);
     if has_info {
@@ -634,6 +691,19 @@ fn timeline_area(app: &mut App, ui: &mut Ui, r: Rect) {
             playhead: app.player.time(),
         };
         timeline::draw(&p, r, &app.tl, &args);
+        if app.redo_mode {
+            let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|h| r.contains(*h) && app.tl_sel.is_none());
+            if let Some((a, b)) = pointer.and_then(|h| passage_at(app, app.tl.x_to_t(h.x - r.left()))) {
+                let x = |t: f64| r.left() + ((t - app.tl.start) * app.tl.pps) as f32;
+                let hr = Rect::from_min_max(Pos2::new(x(a), r.top() + 22.0), Pos2::new(x(b), r.bottom()));
+                p.rect(hr, CornerRadius::ZERO, rgba(255, 93, 108, 0.18), stroke(1.0, theme::DANGER), StrokeKind::Inside);
+            }
+            let msg = "Clique sur la phrase à refaire, ou glisse sur le passage. Échap pour annuler.";
+            let g = p.layout_no_wrap(msg.into(), font(12.5), TEXT);
+            let at = Pos2::new(r.center().x - g.size().x / 2.0, r.bottom() - 28.0);
+            p.rect(Rect::from_min_size(at, g.size()).expand2(Vec2::new(10.0, 5.0)), CornerRadius::same(8), rgba(11, 13, 18, 0.94), stroke(1.0, BORDER2), StrokeKind::Inside);
+            p.galley(at, g, TEXT);
+        }
         // zone en cours de sélection
         if let Some((a, b)) = app.tl_sel {
             let (s, e) = (a.min(b), a.max(b));
@@ -641,7 +711,7 @@ fn timeline_area(app: &mut App, ui: &mut Ui, r: Rect) {
             let x1 = r.left() + ((e - app.tl.start) * app.tl.pps) as f32;
             let sr = Rect::from_min_max(Pos2::new(x0, r.top()), Pos2::new(x1.max(x0 + 1.0), r.bottom()));
             p.rect(sr, CornerRadius::ZERO, rgba(255, 107, 107, 0.22), stroke(1.0, MANUAL), StrokeKind::Inside);
-            p.text(Pos2::new(sr.center().x, r.top() + 30.0), Align2::CENTER_CENTER, format!("couper {:.2} s", e - s), font(11.5), MANUAL);
+            p.text(Pos2::new(sr.center().x, r.top() + 30.0), Align2::CENTER_CENTER, format!("{} {:.2} s", if app.redo_mode { "refaire" } else { "couper" }, e - s), font(11.5), MANUAL);
         }
     } else {
         p.rect(r, CornerRadius::same(12), PANEL, stroke(1.0, BORDER), StrokeKind::Inside);

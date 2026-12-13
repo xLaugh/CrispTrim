@@ -74,6 +74,12 @@ pub struct App {
     /// Écran d'enregistrement, s'il est ouvert.
     rec: Option<recscreen::RecScreen>,
     rec_prefs: recscreen::RecPrefs,
+    /// « Refaire un passage » : le prochain clic ou glisser choisit le passage.
+    redo_mode: bool,
+    /// Rushes issus d'un passage refait.
+    redone: HashSet<u64>,
+    /// Où se placer quand ce rush sera chargé.
+    seek_after_load: Option<(u64, f64)>,
     config: Arc<Mutex<Config>>,
     queue: Queue,
     jobs: Vec<JobRef>,
@@ -142,6 +148,9 @@ impl App {
             repaint: cc.egui_ctx.clone(),
             tl_sel: None,
             rec: None,
+            redo_mode: false,
+            redone: HashSet::new(),
+            seek_after_load: None,
             rec_prefs: serde_json::from_value(saved["recording"].clone()).unwrap_or_default(),
             audio_fmt: saved["audio_format"].as_str().and_then(crate::engine::export::AudioFormat::from_ext).unwrap_or(crate::engine::export::AudioFormat::Wav),
             config,
@@ -525,6 +534,9 @@ impl App {
         if self.player_for != Some(v.id) {
             self.player.load(info.duration, v.playback.clone());
             self.player_for = Some(v.id);
+            if let Some((_, t)) = self.seek_after_load.take_if(|(id, _)| *id == v.id) {
+                self.player.seek(t);
+            }
             self.video.stop();
             self.video_tex = None;
             self.video_shown_t = -1.0;
@@ -593,6 +605,7 @@ impl App {
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.modal = Modal::None;
+            self.redo_mode = false;
         }
         if self.modal != Modal::None || self.view.is_none() || self.rec.is_some() {
             return;
@@ -631,7 +644,7 @@ impl App {
 }
 
 impl eframe::App for App {
-    /// Essais, avec --screenshot : CRISPTRIM_INPUT="1.5:R 8:R 9:500,400" rejoue touches et clics
+    /// Essais, avec --screenshot : CRISPTRIM_INPUT="1.5:R 9:500,400 10:100,800>300,800" rejoue touches et clics
     /// (secondes depuis l'ouverture).
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         if self.screenshot.is_none() {
@@ -643,14 +656,23 @@ impl eframe::App for App {
                 break;
             }
             self.script.remove(0);
+            // glisser « 100,200>300,200 » : appui, puis relâchement plus loin
+            let (what, to) = match what.split_once('>') {
+                Some((a, b)) => (a.to_string(), b.to_string()),
+                None => (what.clone(), what.trim_end().to_string()),
+            };
             if let Some((x, y)) = what.trim_end().split_once(',').and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))) {
                 let pos = egui::Pos2::new(x, y);
                 raw.events.push(egui::Event::PointerMoved(pos));
                 // appui, puis relâchement à l'image suivante
                 let pressed = !what.ends_with(' ');
+                if what.ends_with("  ") {
+                    self.script.insert(0, (now + 0.05, format!("{} ", what.trim_end())));
+                    break; // glisser : seulement le déplacement
+                }
                 raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
                 if pressed {
-                    self.script.insert(0, (now + 0.05, format!("{x},{y} ")));
+                    self.script.insert(0, (now + 0.05, format!("{to}{}", if to == what { " " } else { "  " })));
                 }
                 break;
             } else if let Some(key) = egui::Key::from_name(&what) {
@@ -753,10 +775,15 @@ pub fn run(screenshot: Option<PathBuf>, open: Vec<PathBuf>, record: bool) -> Res
         }
     };
     set_app_id();
+    // CRISPTRIM_SIZE=1000x640 : taille de la fenêtre, pour les captures
+    let size = std::env::var("CRISPTRIM_SIZE")
+        .ok()
+        .and_then(|v| v.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?])))
+        .unwrap_or([1440.0f32, 900.0]);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(format!("CrispTrim {}", updates::VERSION))
-            .with_inner_size([1440.0, 900.0])
+            .with_inner_size(size)
             .with_min_inner_size([1000.0, 640.0])
             .with_icon(icon)
             .with_drag_and_drop(true)

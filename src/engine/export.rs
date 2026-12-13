@@ -432,11 +432,18 @@ pub fn render_mp4(info: &MediaInfo, frames: &Frames, out: &Path, fx: &AudioFx) -
 }
 
 /// Rend seulement le son monté (mêmes coupes et retouches que la vidéo).
-pub fn render_audio(info: &MediaInfo, frames: &Frames, out: &Path, fx: &AudioFx, fmt: AudioFormat) -> Result<(), String> {
+/// Un rush sans image n'a pas de cadence : coupe au millième de seconde. Avec une image, le son
+/// garde les coupes à l'image près, pour rester calé sur la timeline exportée.
+pub fn render_audio(info: &MediaInfo, keep: &[(f64, f64)], out: &Path, fx: &AudioFx, fmt: AudioFormat) -> Result<(), String> {
     if !info.has_audio {
         return Err("Ce fichier n'a pas de piste audio.".into());
     }
-    render(info, frames, out, fx, Some(fmt))
+    let mut info = info.clone();
+    if !info.has_video {
+        info.fps = Fps::new(1000, 1);
+    }
+    let frames = super::cutter::to_frames(keep, info.fps, info.total_frames());
+    render(&info, &frames, out, fx, Some(fmt))
 }
 
 fn render(info: &MediaInfo, frames: &Frames, out: &Path, fx: &AudioFx, audio_only: Option<AudioFormat>) -> Result<(), String> {
@@ -461,8 +468,10 @@ fn render(info: &MediaInfo, frames: &Frames, out: &Path, fx: &AudioFx, audio_onl
             labels.push_str(&format!("[v{i}]"));
         }
         if info.has_audio {
+            // fondu de 4 ms aux raccords : une coupe au milieu de l'onde claque
+            let fade = if e - s > 0.02 { format!(",afade=t=in:d=0.004,afade=t=out:st={:.6}:d=0.004", e - s - 0.004) } else { String::new() };
             let src = if audio_in == "[0:a]" { "[0:a]".to_string() } else { format!("[as{i}]") };
-            parts.push_str(&format!("{src}atrim=start={s:.6}:end={e:.6},asetpts=PTS-STARTPTS[a{i}];"));
+            parts.push_str(&format!("{src}atrim=start={s:.6}:end={e:.6},asetpts=PTS-STARTPTS{fade}[a{i}];"));
             labels.push_str(&format!("[a{i}]"));
         }
     }

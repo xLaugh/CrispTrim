@@ -134,7 +134,7 @@ impl App {
         let mut app = App {
             repaint: cc.egui_ctx.clone(),
             tl_sel: None,
-            audio_fmt: crate::engine::export::AudioFormat::Wav,
+            audio_fmt: saved["audio_format"].as_str().and_then(crate::engine::export::AudioFormat::from_ext).unwrap_or(crate::engine::export::AudioFormat::Wav),
             config,
             queue,
             jobs: Vec::new(),
@@ -143,7 +143,7 @@ impl App {
             cuts: Vec::new(),
             keep_regions: Vec::new(),
             off_keys: HashMap::new(),
-            edit: Settings::default(),
+            edit: serde_json::from_value(saved["settings"].clone()).unwrap_or_default(),
             auto: true,
             threshold_slider: -45.0,
             settings_changed: None,
@@ -181,7 +181,12 @@ impl App {
     }
 
     fn save_ui_state(&self) {
-        let v = serde_json::json!({ "model": self.model, "skip_version": self.skip_version });
+        let v = serde_json::json!({
+            "model": self.model,
+            "skip_version": self.skip_version,
+            "settings": self.edit,
+            "audio_format": self.audio_fmt.ext(),
+        });
         let _ = std::fs::create_dir_all(crate::data_dir());
         let _ = std::fs::write(ui_state_file(), v.to_string());
     }
@@ -313,6 +318,7 @@ impl App {
     }
 
     fn apply_settings(&mut self) {
+        self.save_ui_state();
         let Some(id) = self.sel else { return };
         let Some(job) = self.job(id) else { return };
         let mut j = job.lock().unwrap();

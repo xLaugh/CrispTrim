@@ -1,6 +1,6 @@
 //! Les rushes : analyse en tâche de fond (un fichier à la fois), recalcul instantané des coupes.
 
-use crate::engine::breaths::{detect as detect_breaths, voice_frames, VoiceFrames};
+use crate::engine::breaths::{clean_db, detect as detect_breaths, voice_frames, VoiceFrames};
 use crate::engine::cutter::{compute_cuts, CutParams, Kind, Region, Stats};
 use crate::engine::media::{load_audio, load_playback_audio, probe, thumbnail, MediaInfo, SAMPLE_RATE};
 use crate::engine::silence::{detect_speech_db, frame_db, SilenceParams};
@@ -37,8 +37,11 @@ impl Stage {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Settings {
+    /// Propre à chaque enregistrement : pas mémorisé d'une ouverture à l'autre.
+    #[serde(skip)]
     pub threshold_db: Option<f64>,
     pub min_silence: f64,
     pub margin: f64,
@@ -53,7 +56,7 @@ pub struct Settings {
     pub declick: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BreathMode {
     Keep,
     Cut,
@@ -142,14 +145,20 @@ pub fn recut(job: &mut Job) {
     }
     let s = &job.settings;
     let duration = info.duration;
-    let (mut speech, thr) = detect_speech_db(&job.db, &SilenceParams { threshold_db: s.threshold_db, min_silence: s.min_silence, ..Default::default() });
+    let sil = SilenceParams { threshold_db: s.threshold_db, min_silence: s.min_silence, ..Default::default() };
+    let (mut speech, thr) = detect_speech_db(&job.db, &sil);
+    let sounds = match (&job.words, s.breaths) {
+        (Some(w), BreathMode::Cut | BreathMode::Soften) => detect_breaths(&job.db, &job.voice, w, thr),
+        _ => Default::default(),
+    };
+    if s.breaths == BreathMode::Cut {
+        // les bruits ne comptent plus comme du son : la pause autour d'eux redevient un silence
+        speech = detect_speech_db(&clean_db(&job.db, &sounds, thr), &SilenceParams { threshold_db: Some(thr), ..sil }).0;
+    }
     if !s.cut_silences {
         speech = vec![(0.0, duration)];
     }
-    let breaths = match (&job.words, s.breaths) {
-        (Some(w), BreathMode::Cut | BreathMode::Soften) => detect_breaths(&job.db, &job.voice, w, thr),
-        _ => Vec::new(),
-    };
+    let breaths = sounds.noises;
     let params = CutParams {
         margin: s.margin,
         min_keep: s.min_keep,
@@ -157,6 +166,7 @@ pub fn recut(job: &mut Job) {
         cut_noises: s.cut_noises,
         cut_retakes: s.cut_retakes,
         breaths: if s.breaths == BreathMode::Cut { breaths.clone() } else { Vec::new() },
+        tails: sounds.tails,
         manual: job.manual.clone(),
         ..Default::default()
     };

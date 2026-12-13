@@ -137,7 +137,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui) {
         changed |= theme::slider(ui, &mut app.threshold_slider, -70.0, -15.0, 1.0, !app.auto);
         ui.add_space(14.0);
         field_head(ui, "Silence minimum", &format!("{:.2} s", app.edit.min_silence), None);
-        changed |= theme::slider(ui, &mut app.edit.min_silence, 0.2, 2.0, 0.05, true);
+        changed |= theme::slider(ui, &mut app.edit.min_silence, 0.1, 2.0, 0.05, true);
         ui.add_space(14.0);
         field_head(ui, "Marge autour de la parole", &format!("{} ms", (app.edit.margin * 1000.0).round() as i64), None);
         changed |= theme::slider(ui, &mut app.edit.margin, 0.0, 0.5, 0.01, true);
@@ -152,7 +152,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui) {
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             use super::jobs::BreathMode;
-            ui.label(RichText::new("Respirations").size(13.5).color(TEXT));
+            ui.label(RichText::new("Respirations et clics").size(13.5).color(TEXT));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let label = |m: BreathMode| match m {
                     BreathMode::Cut => "couper",
@@ -169,7 +169,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui) {
             });
         });
         ui.add_space(10.0);
-        changed |= theme::switch(ui, &mut app.edit.declick, "Atténuer les claquements de bouche (vidéo .mp4)", TEXT, font(13.5), w);
+        changed |= theme::switch(ui, &mut app.edit.declick, "Atténuer les claquements de bouche dans la voix", TEXT, font(13.5), w);
         ui.add_space(10.0);
         let device = if crate::engine::whisper::gpu_available() { "sur ta carte graphique" } else { "sur ton processeur" };
         ui.add(egui::Label::new(RichText::new(format!("Détectés par CrisperWhisper, en local {device}.")).size(11.5).color(FAINT)).wrap());
@@ -525,7 +525,9 @@ fn export_footer(app: &mut App, ui: &mut Ui, compact: bool) {
                     AudioFormat::M4a => "AAC 256 kbit/s",
                 };
                 let text = RichText::new(format!("{}   {tip}", f.ext().to_uppercase())).size(12.5);
-                ui.selectable_value(&mut app.audio_fmt, f, text);
+                if ui.selectable_value(&mut app.audio_fmt, f, text).clicked() {
+                    app.save_ui_state();
+                }
             }
         });
     });
@@ -638,7 +640,7 @@ pub fn run_export(job: &JobRef, formats: &[&str], keep: &[(f64, f64)]) -> Result
         };
         std::thread::spawn(move || {
             let res = match audio {
-                Some(f) => render_audio(&info, &frames, &out, &fx, f),
+                Some(f) => render_audio(&info, &keep, &out, &fx, f),
                 None => render_mp4(&info, &frames, &out, &fx),
             };
             let mut j = job2.lock().unwrap();

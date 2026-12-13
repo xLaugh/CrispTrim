@@ -21,9 +21,11 @@ L'ancienne version Python reste disponible sur la branche [`python-old`](https:/
 - **Reprises** (bêta) : quand tu rates le début d'une phrase et que tu recommences (« Donc la première c'est pour…
   Donc la première permet de… »), ou que tu bégaies (« on va on va »), la tentative ratée est coupée et la
   dernière gardée. Les répétitions voulues (« très très », « et vous allez copier, et vous allez coller ») restent.
-- **Respirations et bruits de bouche** : les respirations entre les mots (souffle sans voix) sont repérées dans
-  le son, puis coupées, ou seulement atténuées (−20 dB) dans la vidéo montée pour garder un rythme naturel.
-  Un filtre anti-claquements de bouche nettoie aussi le son de la vidéo montée.
+- **Respirations et bruits de bouche** : un petit son isolé entre deux mots (souffle, clic, salive) est coupé,
+  ou seulement atténué (−20 dB) pour garder un rythme naturel. Un son qui prolonge un mot est toujours gardé
+  (le « s » de « passe », le « f » de « neuf »). Un filtre anti-claquements nettoie aussi le son monté, et chaque
+  raccord a un mini-fondu de 4 ms.
+- **Réglages mémorisés** d'une ouverture à l'autre (sauf le seuil de silence, propre à chaque enregistrement).
 - **Aperçu monté** : la lecture saute les coupes. Chaque coupe s'écoute et se garde ou se recoupe d'un clic.
 - **Exports**, créés à côté du rush (identiques à ceux de la version Python) :
 

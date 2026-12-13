@@ -202,16 +202,22 @@ pub fn main(args: Vec<String>) -> i32 {
         }
 
         // respirations entre les mots : coupées, atténuées dans le MP4, ou gardées
-        let breaths = match &words {
+        let db = frame_db(&audio, SAMPLE_RATE);
+        let sounds = match &words {
             Some(w) if breath_mode != "keep" => {
-                crate::engine::breaths::detect(&frame_db(&audio, SAMPLE_RATE), &crate::engine::breaths::voice_frames(&audio, SAMPLE_RATE), w, thr)
+                crate::engine::breaths::detect(&db, &crate::engine::breaths::voice_frames(&audio, SAMPLE_RATE), w, thr)
             }
-            _ => Vec::new(),
+            _ => Default::default(),
         };
         let mut cut = cut.clone();
+        let mut speech = speech;
         if breath_mode == "cut" {
-            cut.breaths = breaths.clone();
+            let clean = crate::engine::breaths::clean_db(&db, &sounds, thr);
+            speech = detect_speech_db(&clean, &SilenceParams { threshold_db: Some(thr), ..sil.clone() }).0;
+            cut.breaths = sounds.noises.clone();
         }
+        cut.tails = sounds.tails;
+        let breaths = sounds.noises;
         let mp4_fx = crate::engine::export::AudioFx { soften: if breath_mode == "soften" { breaths } else { Vec::new() }, declick };
         let result = compute_cuts(info.duration, &speech, words.as_deref(), &cut);
         let frames = to_frames(&result.keep, info.fps, info.total_frames());
@@ -264,7 +270,7 @@ pub fn main(args: Vec<String>) -> i32 {
         for f in AudioFormat::ALL {
             if has(f.ext()) {
                 println!("  rendu audio .{}…", f.ext());
-                if let Err(e) = render_audio(&info, &frames, &stem(f.ext()), &mp4_fx, f) {
+                if let Err(e) = render_audio(&info, &result.keep, &stem(f.ext()), &mp4_fx, f) {
                     eprintln!("  {e}");
                 }
             }

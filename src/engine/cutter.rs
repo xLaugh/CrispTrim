@@ -26,6 +26,8 @@ pub struct CutParams {
     pub cut_retakes: bool,
     /// Respirations à couper (détectées à part dans le son, voir `breaths`).
     pub breaths: Vec<Interval>,
+    /// Fins de mots à ne pas couper avec un bruit voisin (voir `breaths`).
+    pub tails: Vec<Interval>,
     /// Coupes faites à la main sur la timeline.
     pub manual: Vec<Interval>,
 }
@@ -42,6 +44,7 @@ impl Default for CutParams {
             extra_fillers: HashSet::new(),
             cut_retakes: true,
             breaths: Vec::new(),
+            tails: Vec::new(),
             manual: Vec::new(),
         }
     }
@@ -156,7 +159,7 @@ pub fn compute_cuts(duration: f64, speech: &[Interval], words: Option<&[Word]>, 
     if let Some(words) = words {
         if !words.is_empty() && p.cut_fillers {
             let (c, f) = filler_cuts(words, duration, p);
-            cuts = c;
+            cuts = subtract(&c, &merge(&p.tails));
             fillers = f;
             keep = subtract(&keep, &cuts);
         }
@@ -169,11 +172,18 @@ pub fn compute_cuts(duration: f64, speech: &[Interval], words: Option<&[Word]>, 
     // respirations (hors reprises, déjà coupées avec leur tentative)
     let breaths: Vec<Interval> =
         p.breaths.iter().copied().filter(|&(s, e)| !retakes.iter().any(|r| r.start < e && r.end > s)).collect();
+    let spoken = merge(&keep);
     keep = subtract(&keep, &merge(&breaths));
     let manual = merge(&p.manual);
     keep = subtract(&keep, &manual);
 
-    let keep: Vec<Interval> = merge(&keep).into_iter().filter(|(s, e)| e - s >= p.min_keep).collect();
+    // un mot court isolé (« Et », « Moi ») est gardé même sous la durée minimale
+    let has_word = |s: f64, e: f64| {
+        words.is_some_and(|ws| {
+            ws.iter().any(|w| !w.word.trim().starts_with('[') && w.end - w.start >= 0.05 && e.min(w.end) - s.max(w.start) >= 0.8 * (w.end - w.start))
+        })
+    };
+    let keep: Vec<Interval> = merge(&keep).into_iter().filter(|&(s, e)| e - s >= p.min_keep || has_word(s, e)).collect();
 
     let mut regions: Vec<Region> = keep.iter().map(|&(s, e)| Region { start: s, end: e, kind: Kind::Keep, text: String::new() }).collect();
     // Une coupe qui touche une reprise ou une respiration est découpée (silence avant / reprise /
@@ -187,7 +197,8 @@ pub fn compute_cuts(duration: f64, speech: &[Interval], words: Option<&[Word]>, 
             .map(|r| (r.start, r.end, Kind::Retake, r.text.clone())),
     );
     special.extend(
-        breaths.iter().filter(|&&(bs, be)| !manual.iter().any(|&(s, e)| s <= bs && be <= e)).map(|&(s, e)| (s, e, Kind::Breath, String::new())),
+        // un clic minuscule en plein silence est compris dans le silence : pas de coupe à part
+        breaths.iter().filter(|&&(bs, be)| be - bs > 0.11 || spoken.iter().any(|&(s, e)| s < be && e > bs)).filter(|&&(bs, be)| !manual.iter().any(|&(s, e)| s <= bs && be <= e)).map(|&(s, e)| (s, e, Kind::Breath, String::new())),
     );
     special.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let mut pieces: Vec<(f64, f64, Option<(Kind, String)>)> = Vec::new();

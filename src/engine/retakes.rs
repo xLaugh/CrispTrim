@@ -120,6 +120,12 @@ pub fn find_retakes(words: &[Word]) -> Vec<Retake> {
                 }
                 // coordination « A et A' » (préfixe court) : garde si la tentative ajoute un mot de contenu
                 let coord = |t: usize| matches!(norm[t].as_str(), "et" | "ou" | "puis");
+                // « tu tapes ton mot de passe et | ton mot de passe part… » : la 1re fois finit la phrase en cours
+                let mid_clause = a > 0 && !ends_sentence(&words[idx[a - 1]].word) && !pause_mark(a - 1);
+                if coord(b - 1) && first_len - k == 1 && mid_clause {
+                    blocked.push((b - a, a + k));
+                    break;
+                }
                 if k <= 4 && (coord(a) || coord(b - 1)) {
                     let extra_content = (a + k..b).any(|t| content(t) && !coord(t));
                     if extra_content {
@@ -211,6 +217,11 @@ mod tests {
         // insistance voulue
         assert!(cut_texts("c'est très, très important").is_empty());
         assert!(cut_texts("non non, pas comme ça").is_empty());
+    }
+
+    #[test]
+    fn repeated_object_is_not_a_retake() {
+        assert!(find_retakes(&words("Tu tapes ton mot de passe et ton mot de passe part chez l'arnaqueur.")).is_empty());
     }
 }
 

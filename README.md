@@ -15,6 +15,11 @@ L'ancienne version Python reste disponible sur la branche [`python-old`](https:/
   pause, clique juste avant sur la forme d'onde et reprends : la suite est remplacée, avec un fondu au raccord.
   « Terminer » range un WAV 24 bits dans ton dossier Musique (ou un autre) et prépare les coupes.
   Raccourcis : R (enregistrer, pause, reprendre), Espace (écouter).
+- **Éditeur à pistes** (son seulement) : « Éditeur » ouvre le rush déjà coupé, en morceaux à déplacer (par leur
+  bandeau), raccourcir ou rallonger (par un bord), séparer, copier et coller, sur 8 pistes au plus. Volume et fondus par
+  morceau, enregistrement au curseur, annuler / rétablir. Le montage est gardé d'une ouverture à l'autre et les fichiers
+  d'origine ne sont jamais modifiés. Export en WAV, MP3, FLAC ou M4A, ou renvoi dans les rushes.
+  Raccourcis : S (séparer), Suppr (supprimer et rapprocher), Ctrl + L (silence), Ctrl + X, C, V, Z, Y.
 - **Refaire un passage** : sur n'importe quel rush, clique sur une phrase de la timeline (ou glisse sur le passage) et
   redis-la. Le texte d'origine s'affiche, le volume est accordé au rush et les raccords sont fondus. Le résultat est un
   nouveau fichier « nom (reprise) » ; l'original n'est jamais modifié. En vidéo, l'image ne bouge pas : la prise doit

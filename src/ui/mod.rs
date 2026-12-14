@@ -1,5 +1,6 @@
 //! Fenêtre de CrispTrim (egui).
 
+mod editor;
 mod jobs;
 mod panels;
 mod player;
@@ -74,6 +75,11 @@ pub struct App {
     /// Écran d'enregistrement, s'il est ouvert.
     rec: Option<recscreen::RecScreen>,
     rec_prefs: recscreen::RecPrefs,
+    /// Éditeur à pistes, et s'il est affiché.
+    ed: editor::Editor,
+    ed_open: bool,
+    /// Micros du système (liste lue à la première ouverture du menu).
+    mics: Option<Vec<String>>,
     /// « Refaire un passage » : le prochain clic ou glisser choisit le passage.
     redo_mode: bool,
     /// Rushes issus d'un passage refait.
@@ -148,6 +154,9 @@ impl App {
             repaint: cc.egui_ctx.clone(),
             tl_sel: None,
             rec: None,
+            ed: editor::Editor::new(),
+            ed_open: false,
+            mics: None,
             redo_mode: false,
             redone: HashSet::new(),
             seek_after_load: None,
@@ -607,7 +616,7 @@ impl App {
             self.modal = Modal::None;
             self.redo_mode = false;
         }
-        if self.modal != Modal::None || self.view.is_none() || self.rec.is_some() {
+        if self.modal != Modal::None || self.view.is_none() || self.rec.is_some() || self.ed_open {
             return;
         }
         let (space, p, right, left) = ctx.input(|i| {
@@ -675,8 +684,19 @@ impl eframe::App for App {
                     self.script.insert(0, (now + 0.05, format!("{to}{}", if to == what { " " } else { "  " })));
                 }
                 break;
-            } else if let Some(key) = egui::Key::from_name(&what) {
-                raw.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+            } else if let Some(e) = match what.as_str() {
+                "Copy" => Some(egui::Event::Copy),
+                "Cut" => Some(egui::Event::Cut),
+                "Paste" => Some(egui::Event::Paste("x".into())),
+                _ => None,
+            } {
+                raw.events.push(e);
+            } else if let Some(key) = egui::Key::from_name(what.trim_start_matches("Ctrl+")) {
+                let modifiers = if what.starts_with("Ctrl+") { egui::Modifiers::COMMAND } else { Default::default() };
+                // relâchée aussitôt, sinon egui prend l'appui suivant pour une répétition
+                for pressed in [true, false] {
+                    raw.events.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+                }
             } else {
                 raw.events.push(egui::Event::Text(what));
             }
@@ -684,6 +704,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.ed_stop_rec();
         self.finish_take(); // fenêtre fermée pendant une prise : elle est gardée
     }
 
@@ -718,7 +739,9 @@ impl eframe::App for App {
         self.refresh();
         self.drops(ctx);
         self.keyboard(ctx);
-        if self.rec.is_some() {
+        if self.ed_open {
+            self.ed_tick(ctx);
+        } else if self.rec.is_some() {
             self.rec_tick(ctx);
         } else {
             self.sync_player(ctx);
@@ -739,7 +762,12 @@ impl eframe::App for App {
             ctx.request_repaint();
             // CRISPTRIM_SHOT_FRAMES : capture plus tardive (essais de la transcription).
             let at = std::env::var("CRISPTRIM_SHOT_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
-            if self.frames >= at && !self.shot_requested {
+            // CRISPTRIM_SHOT_AT : en secondes, quel que soit le nombre d'images par seconde.
+            let secs = std::env::var("CRISPTRIM_SHOT_AT").ok().and_then(|v| v.parse::<f64>().ok());
+            let ready = secs.map(|s| self.opened.elapsed().as_secs_f64() >= s).unwrap_or(self.frames >= at);
+            // fenêtre réduite : rien à capturer
+            let visible = ctx.screen_rect().width() > 1.0 && !ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+            if ready && visible && !self.shot_requested {
                 self.shot_requested = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
             }

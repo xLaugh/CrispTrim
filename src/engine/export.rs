@@ -417,7 +417,7 @@ impl AudioFormat {
         AudioFormat::ALL.into_iter().find(|f| f.ext() == s.trim_start_matches('.').to_ascii_lowercase())
     }
 
-    fn codec(self) -> &'static [&'static str] {
+    pub fn codec(self) -> &'static [&'static str] {
         match self {
             AudioFormat::Wav => &["-c:a", "pcm_s16le"],
             AudioFormat::Mp3 => &["-c:a", "libmp3lame", "-b:a", "320k"],

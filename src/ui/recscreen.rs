@@ -36,7 +36,7 @@ impl Default for RecPrefs {
 }
 
 impl RecPrefs {
-    fn dir(&self) -> PathBuf {
+    pub fn dir(&self) -> PathBuf {
         self.dir.clone().filter(|d| d.is_dir()).unwrap_or_else(record::default_dir)
     }
 }
@@ -173,6 +173,11 @@ impl RecScreen {
 
 impl App {
     pub fn open_recorder(&mut self) {
+        if self.ed.recording() {
+            self.toast("Termine d'abord l'enregistrement en cours.", true);
+            return;
+        }
+        self.close_editor();
         if self.rec.is_none() {
             self.player.pause();
             self.video.stop();

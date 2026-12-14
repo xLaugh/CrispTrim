@@ -7,6 +7,7 @@ pub mod fillers;
 pub mod gpu_worker;
 pub mod intervals;
 pub mod patch;
+pub mod project;
 pub mod record;
 pub mod retakes;
 pub mod media;

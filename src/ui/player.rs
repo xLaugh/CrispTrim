@@ -1,6 +1,7 @@
 //! Lecture : son (cpal) avec horloge partagée, aperçu monté qui saute les coupes, images vidéo (ffmpeg).
 
 use crate::engine::media::{scaled_size, tool, MediaInfo};
+use crate::engine::project::Flat;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::io::Read;
 use std::path::PathBuf;
@@ -12,6 +13,12 @@ use std::sync::{Arc, Mutex};
 pub const CHANNELS: u16 = 2;
 const NONE: u64 = u64::MAX;
 
+/// Morceau d'un montage, avec le son de sa source (au débit du lecteur).
+pub struct MixClip {
+    pub pcm: Arc<Vec<i16>>,
+    pub flat: Flat,
+}
+
 /// État partagé entre l'interface et le fil audio. Positions en échantillons (par canal).
 pub struct Shared {
     pub rate: u32,
@@ -22,11 +29,45 @@ pub struct Shared {
     buffer: Mutex<Option<Arc<Vec<i16>>>>,
     /// Coupes à sauter pendant la lecture (aperçu monté), triées.
     skips: Mutex<Vec<(u64, u64)>>,
+    /// Montage de l'éditeur : remplace `buffer` quand il est là.
+    mix: Mutex<Option<Arc<Vec<MixClip>>>>,
 }
 
 impl Shared {
+    fn render_mix(&self, mix: &[MixClip], frames: usize, out: Option<(&mut [f32], usize)>) {
+        let start = self.pos.load(Ordering::Relaxed);
+        let playing = self.playing.load(Ordering::Relaxed);
+        let end = self.len.load(Ordering::Relaxed).min(self.listen_end.load(Ordering::Relaxed));
+        let n = if playing { (end.saturating_sub(start) as usize).min(frames) } else { 0 };
+        if let Some((o, ch)) = out {
+            o.fill(0.0);
+            let mut buf = vec![0f32; n * 2];
+            for c in mix {
+                c.flat.mix(start, n, 2, &mut buf, |i, k| c.pcm.get(i as usize * 2 + k).map(|s| *s as f32 / 32768.0).unwrap_or(0.0));
+            }
+            for (frame, s) in o.chunks_exact_mut(ch).zip(buf.chunks_exact(2)) {
+                let (l, r) = (s[0].clamp(-1.0, 1.0), s[1].clamp(-1.0, 1.0));
+                if ch == 1 {
+                    frame[0] = (l + r) * 0.5;
+                } else {
+                    frame[0] = l;
+                    frame[1] = r;
+                }
+            }
+        }
+        let _ = self.pos.compare_exchange(start, start + n as u64, Ordering::Relaxed, Ordering::Relaxed);
+        if playing && n < frames {
+            self.listen_end.store(NONE, Ordering::Relaxed);
+            self.playing.store(false, Ordering::Relaxed);
+        }
+    }
+
     /// Avance de `frames` échantillons, en sautant les coupes ; remplit `out` si donné.
     fn render(&self, frames: usize, mut out: Option<(&mut [f32], usize)>) {
+        let mix = self.mix.lock().ok().and_then(|m| m.clone());
+        if let Some(m) = mix {
+            return self.render_mix(&m, frames, out);
+        }
         let buf = self.buffer.lock().ok().and_then(|b| b.clone());
         let skips = self.skips.lock().map(|s| s.clone()).unwrap_or_default();
         let len = self.len.load(Ordering::Relaxed);
@@ -109,6 +150,7 @@ impl Player {
             listen_end: AtomicU64::new(NONE),
             buffer: Mutex::new(None),
             skips: Mutex::new(Vec::new()),
+            mix: Mutex::new(None),
         });
         let stream = (|| {
             let device = device?;
@@ -154,9 +196,18 @@ impl Player {
     pub fn load(&mut self, duration: f64, buffer: Option<Arc<Vec<i16>>>) {
         self.pause();
         self.has_buffer = buffer.is_some();
+        *self.shared.mix.lock().unwrap() = None;
         *self.shared.buffer.lock().unwrap() = buffer;
         self.shared.len.store((duration * self.rate() as f64) as u64, Ordering::Relaxed);
         self.shared.pos.store(0, Ordering::Relaxed);
+    }
+
+    /// Montage de l'éditeur ; la lecture en cours continue avec les changements.
+    pub fn set_mix(&mut self, clips: Vec<MixClip>, duration: f64) {
+        self.has_buffer = true;
+        *self.shared.buffer.lock().unwrap() = None;
+        self.shared.len.store((duration * self.rate() as f64).round() as u64, Ordering::Relaxed);
+        *self.shared.mix.lock().unwrap() = Some(Arc::new(clips));
     }
 
     pub fn set_buffer(&mut self, buffer: Arc<Vec<i16>>) {
@@ -382,6 +433,7 @@ mod tests {
             listen_end: AtomicU64::new(NONE),
             buffer: Mutex::new(None),
             skips: Mutex::new(skips),
+            mix: Mutex::new(None),
         }
     }
 
@@ -396,6 +448,20 @@ mod tests {
         s.render(1000, None);
         assert_eq!(s.pos.load(Ordering::Relaxed), 1000);
         assert!(!s.playing.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn mix_adds_clips_and_stops_at_selection_end() {
+        let s = shared(300, vec![]);
+        let flat = |at, from| Flat { src: 0, from, at, len: 100, gain: 1.0, fade_in: 0, fade_out: 0 };
+        let pcm = Arc::new((0..400).map(|i| if i < 200 { 8192 } else { 4096 }).collect::<Vec<i16>>());
+        *s.mix.lock().unwrap() = Some(Arc::new(vec![MixClip { pcm: pcm.clone(), flat: flat(0, 0) }, MixClip { pcm, flat: flat(50, 100) }]));
+        let mut out = vec![0.0; 240];
+        s.render(120, Some((&mut out, 2)));
+        assert_eq!((out[0], out[2 * 60], out[2 * 110]), (0.25, 0.375, 0.125));
+        s.listen_end.store(140, Ordering::Relaxed);
+        s.render(120, Some((&mut out, 2)));
+        assert_eq!((s.pos.load(Ordering::Relaxed), s.playing.load(Ordering::Relaxed), out[2 * 30]), (140, false, 0.0));
     }
 
     #[test]

@@ -26,6 +26,10 @@ pub fn side_panel(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             let full = ui.max_rect();
             ui.painter().line_segment([Pos2::new(full.left() + 0.5, full.top()), Pos2::new(full.left() + 0.5, full.bottom())], stroke(1.0, BORDER));
+            if app.ed_open {
+                super::editor::side(app, ui);
+                return;
+            }
             let tabs_r = Rect::from_min_size(full.min, Vec2::new(full.width(), 50.0));
             tabs(app, ui, tabs_r);
             let n_files = app.view.as_ref().map(|v| v.export.files.len()).unwrap_or(0);
@@ -882,6 +886,7 @@ fn update_modal(app: &mut App, ctx: &egui::Context) {
     });
     // téléchargement terminé : l'installateur ou la nouvelle version prend le relais
     if app.update_dl.as_ref().is_some_and(|d| d.lock().unwrap().3) {
+        app.ed_stop_rec();
         app.finish_take(); // une prise en cours est gardée
         std::process::exit(0);
     }

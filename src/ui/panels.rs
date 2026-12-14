@@ -75,6 +75,10 @@ pub fn top_bar(app: &mut App, ctx: &egui::Context) {
                 if rec_button(ui, Vec2::new(0.0, 34.0), 13.5).clicked() {
                     app.open_recorder();
                 }
+                let w = theme::text_width(ui, "Éditeur", font(13.5)) + 28.0;
+                if theme::button(ui, Vec2::new(w, 34.0), Btn::Normal, "Éditeur", "", true, font(13.5)).on_hover_text("Monter des morceaux sur des pistes").clicked() {
+                    app.open_editor();
+                }
                 // champ « chemin »
                 let pw = (ui.available_width() - 330.0).clamp(160.0, 560.0);
                 let (pr, _) = ui.allocate_exact_size(Vec2::new(pw, 34.0), Sense::hover());
@@ -318,6 +322,10 @@ fn file_row(app: &App, ui: &mut Ui, row: &FileRow, width: f32, wide: bool, selec
 pub fn center(app: &mut App, ctx: &egui::Context) {
     egui::CentralPanel::default().frame(Frame::new().fill(theme::BG)).show(ctx, |ui| {
         let full = ui.max_rect();
+        if app.ed_open {
+            super::editor::show(app, ui, full);
+            return;
+        }
         if app.rec.is_some() {
             super::recscreen::show(app, ui, full);
             return;

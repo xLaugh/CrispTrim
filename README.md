@@ -2,6 +2,7 @@
 
 Coupe automatiquement les **silences** et les **hésitations** (« euh », « hum »…) de tes rushes,
 puis exporte une timeline pour **DaVinci Resolve**, **Final Cut Pro**, **Premiere Pro**, **Vegas Pro**, ou un MP4 monté, ou seulement l'audio monté (WAV, MP3, FLAC, M4A).
+Tu peux aussi enregistrer au micro, refaire une phrase ratée et monter le son sur plusieurs pistes.
 Tout tourne en local.
 
 **Version 0.2 : CrispTrim est maintenant écrit en Rust** (fenêtre egui, son cpal, FFmpeg).
@@ -82,7 +83,8 @@ et ALSA, présents sur tous les bureaux courants. La transcription se fait sur l
 
 **`CrispTrim-macOS.dmg`** depuis la [dernière release](https://github.com/xLaugh/CrispTrim/releases/latest) :
 ouvre-le et glisse CrispTrim dans *Applications*. Fonctionne sur les Mac Apple Silicon (M1 et suivants) et Intel,
-macOS 11 ou plus récent. Il faut FFmpeg : `brew install ffmpeg`.
+macOS 11 ou plus récent. Il faut FFmpeg : `brew install ffmpeg`. Au premier enregistrement, macOS demande
+l'accès au micro.
 
 L'appli n'est pas signée par Apple : au premier lancement, **clic droit > Ouvrir**, puis *Ouvrir*. Si macOS
 indique qu'elle est endommagée : `xattr -dr com.apple.quarantine /Applications/CrispTrim.app`.
@@ -95,6 +97,9 @@ Elle se met à jour en un clic.
 3. Ajuste les réglages (seuil, silence minimum, marge) : la coupe se recalcule instantanément.
 4. Onglet **Coupes** : écoute chaque coupe (▶) et décoche celles à garder. Onglet **Texte** : transcription cliquable.
 5. Exporte vers ton logiciel de montage.
+
+Pour aller plus loin : **Enregistrer** (en haut) pour une nouvelle prise au micro, **Refaire un passage** (sous le
+lecteur) pour redire une phrase, **Éditeur** (en haut) pour déplacer et assembler des morceaux de son.
 
 Raccourcis : Espace (lecture), P (aperçu monté), ← / → (coupe précédente / suivante), Ctrl + molette (zoom),
 **Maj + glisser** sur la timeline (couper une zone à la main), Ctrl + Z (annuler la dernière coupe manuelle).
@@ -137,18 +142,23 @@ cargo run --release
 | `src/engine/export.rs` | FCPXML 1.9, XML Premiere (xmeml v4), EDL texte Vegas Pro, MP4, audio monté, JSON |
 | `src/engine/text.rs` | texte et sous-titres recalés sur le montage |
 | `src/engine/gpu_worker.rs` | module carte graphique (`crisptrim-gpu.exe`, compilé avec `--features cuda`) |
+| `src/engine/record.rs` | enregistrement au micro (cpal), WAV 24 bits écrit au fil de la prise |
+| `src/engine/patch.rs` | « Refaire un passage » : prise accordée au rush et insérée avec des fondus |
+| `src/engine/project.rs` | éditeur à pistes : morceaux, séparer, déplacer, coller, rendu du montage |
 | `src/engine/updates.rs` | vérification des nouvelles versions (Releases GitHub) |
 | `src/cli.rs` | ligne de commande |
-| `src/ui/` | fenêtre : rushes, lecteur, timeline, coupes, transcription, export |
+| `src/ui/` | fenêtre : rushes, lecteur, timeline, coupes, transcription, export, enregistrement (`recscreen.rs`), éditeur (`editor.rs`) |
 
 `MECHANICS.md` liste toutes les règles et valeurs (seuils, marges, formats).
 
-**Publier une version** : change `version` dans `Cargo.toml`, commit, puis `git tag v0.3.0 && git push --tags`.
-L'action GitHub crée la release et y joint `CrispTrim.exe`.
+**Publier une version** : change la version dans `Cargo.toml` (puis `cargo update -p crisptrim`) et
+`installer/crisptrim.iss`, écris les notes dans `docs/release-vX.Y.Z.md`, commit, puis
+`git tag -a vX.Y.Z -m "CrispTrim X.Y.Z" && git push origin main vX.Y.Z`. L'action GitHub teste, construit pour
+Windows, Linux et macOS, et publie la release avec tous les fichiers.
 
 ## Feuille de route
 
-- Installateur et mise à jour en un clic en Rust
+- Éditeur : montage de l'image en plus du son
 
 ## Crédits
 
